@@ -1,61 +1,182 @@
+# PrintFlow
+
+Веб-система заказа печатной продукции (визитки, плакаты, буклеты): клиент настраивает изделие в
+каталоге и видит цену, загружает макеты, оформляет заказ; оператор проверяет макеты и ведёт заказ
+по этапам производства; система формирует документ подтверждения и уведомляет клиента (в приложении и
+по e-mail).
+
+## Решаемая задача и выбранная архитектура
+
+Предметная область делится на области с разной скоростью изменений и нагрузкой: **каталог и расчёт цены**
+(меняется чаще всего и нагружается сильнее всего), **заказы** (ядро, нужна строгая согласованность),
+**документы**, **уведомления** (второстепенные, не должны блокировать заказы), **учётные записи**.
+Поэтому выбрана **микросервисная архитектура с асинхронной интеграцией через RabbitMQ** и послойной
+структурой внутри каждого сервиса (комбинация микросервисов и Clean/ports-and-adapters).
+Обоснование, отклонённые альтернативы (модульный монолит и др.) и сценарии качества:
+
+- [ADR](docs/adr) — [0001 выбор архитектуры](docs/adr/0001-choice-of-architecture.md),
+  [0002 RabbitMQ](docs/adr/0002-rabbitmq-communication.md), [0003 БД на сервис](docs/adr/0003-database-per-service.md),
+  [0004 outbox и идемпотентность](docs/adr/0004-outbox-and-idempotent-consumers.md),
+  [0005 JWT-cookie](docs/adr/0005-stateless-jwt-cookie.md), [0006 Gateway](docs/adr/0006-api-gateway-yarp.md),
+  [0007 SMTP](docs/adr/0007-smtp-external-integration.md), [0008 слои внутри сервисов](docs/adr/0008-layers-inside-services.md);
+- [сценарии качества](docs/quality-attribute-scenarios.md) (QAS-1 … QAS-5);
+- три вида архитектуры: [модули](docs/diagrams/01-modules.md),
+  [компоненты и коннекторы](docs/diagrams/02-components-and-connectors.md),
+  [размещение](docs/diagrams/03-allocation.md); подробное описание — [ARCHITECTURE.md](ARCHITECTURE.md).
+
+```mermaid
+flowchart LR
+    user([Браузер]) --> web["Web<br/>Blazor"] --> gw["Gateway<br/>YARP"]
+    gw -->|HTTP| identity[Identity]
+    gw -->|HTTP| catalog[Catalog]
+    gw -->|HTTP| orders[Orders]
+    gw -->|HTTP| documents[Documents]
+    gw -->|HTTP| notifications[Notifications]
+    mq{{RabbitMQ}}
+    orders -. "запрос-ответ: цена" .-> mq -.-> catalog
+    documents -. "запрос-ответ: данные заказа" .-> mq -.-> orders
+    orders ==>|"событие OrderStatusChanged"| mq
+    identity ==>|"событие UserRegistered"| mq
+    mq ==> notifications
+    notifications -->|SMTP| smtp(["SMTP-сервер"])
+```
+
+### Компоненты и способы связи
+
+| Компонент | Роль | Как общается |
+|---|---|---|
+| Gateway | единая точка входа `/api/v1/*` | HTTP → сервисы |
+| Identity | регистрация, вход, роли, JWT | HTTP; публикует `UserRegistered` |
+| Catalog | каталог, конфигуратор, расчёт цены | HTTP; отвечает на `PriceOrderRequest` |
+| Orders | заказы, макеты, котировки, оператор | HTTP; запрос в Catalog; публикует `OrderStatusChanged`; отвечает на `GetOrderDocumentData` |
+| Documents | документы HTML/PDF/TXT | HTTP; запрос в Orders |
+| Notifications | уведомления клиенту и e-mail | HTTP; потребляет события; **SMTP** (внешняя интеграция) |
+| Web | Blazor-интерфейс | HTTP → Gateway |
+
+Интеграции: REST (через Gateway), асинхронный обмен RabbitMQ (события и запрос-ответ), реальная внешняя
+система — SMTP-сервер (MailKit; в Compose — Mailpit, для настоящей почты задаются данные провайдера).
+
+### Что переиспользовано и что сделано
+
+Основа — монолитный проект PrintFlow (учебный проект по предмету PSS): доменные правила (конфигуратор,
+расчёт цен, состояния заказа), Blazor-интерфейс и GoF-паттерны взяты оттуда. Сделано в рамках этого курса:
+разделение на сервисы со своими базами и миграциями, интеграция через RabbitMQ (запрос-ответ, события,
+transactional outbox, идемпотентные потребители), API Gateway, JWT-сессия, e-mail по SMTP,
+послойная структура с автоматическими архитектурными тестами, Docker Compose, CI, ADR и документация.
+
 ## Структура решения
+
+Система разделена на микросервисы в одном монорепозитории; сервисы связаны через RabbitMQ
+(MassTransit). Подробно — с диаграммами Mermaid — в [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ```text
 src/
-  PrintFlow.Domain/          # Сущности, состояния, бизнес-правила (без зависимостей на EF/HTTP)
-  PrintFlow.Application/     # Сценарии, DTO, общие исключения/коды ошибок
-  PrintFlow.Infrastructure/  # EF Core DbContext, Identity-хранилища, сидинг
-  PrintFlow.Api/             # ASP.NET Core Web API, middleware, composition root
-  PrintFlow.Web/             # Blazor Web App (Interactive Server), обращается к API по HTTP
+  PrintFlow.Contracts/       # Сообщения RabbitMQ (события и запросы-ответы)
+  PrintFlow.BuildingBlocks/  # Общая техническая часть: ошибки, JWT-аутентификация, MassTransit/RPC
+  PrintFlow.Gateway/         # YARP: единая точка входа /api/v1/*
+  PrintFlow.Identity/        # Регистрация/вход, роли, выпуск JWT
+  PrintFlow.Catalog/         # Каталог, конфигуратор, расчёт цены
+  PrintFlow.Orders/          # Заказы, макеты, котировки, оператор, история
+  PrintFlow.Documents/       # HTML/PDF/TXT-документы подтверждения
+  PrintFlow.Notifications/   # Уведомления клиента, e-mail по SMTP
+  PrintFlow.Web/             # Blazor Web App (Interactive Server), обращается только к Gateway
 tests/
-  PrintFlow.Domain.Tests/       # Unit-тесты домена (конфигурация, расчёт, скидки, состояния)
-  PrintFlow.Application.Tests/  # Дерево документа (Composite/Visitor) и Memento редактора конфигурации
-  PrintFlow.IntegrationTests/   # Сквозные тесты API на реальном PostgreSQL (Testcontainers, нужен Docker)
+  PrintFlow.Catalog.Tests/       # Unit-тесты: конфигурация, расчёт, скидки
+  PrintFlow.Orders.Tests/        # Unit-тесты: домен заказа, состояния
+  PrintFlow.Documents.Tests/     # Дерево документа (Composite/Visitor)
+  PrintFlow.Notifications.Tests/ # Уведомления и e-mail: идемпотентность, отказ SMTP
+  PrintFlow.Web.Tests/           # Memento редактора конфигурации
+  PrintFlow.ArchitectureTests/   # NetArchTest: правила зависимостей слоёв и сервисов
+  PrintFlow.IntegrationTests/    # Сквозные тесты всей системы (Testcontainers: PostgreSQL + RabbitMQ + SMTP, нужен Docker)
+docs/
+  adr/  diagrams/  quality-attribute-scenarios.md
 ```
 
-Зависимости между слоями: `Application → Domain`; `Infrastructure → Application, Domain`;
-`Api → Application, Infrastructure`. `Web` не ссылается на внутренние слои напрямую и работает
-через HTTP: `ApiClient` (`PrintFlow.Web/Services`) — scoped-сервис на каждую Blazor-цепочку со
-своим `CookieContainer`, поэтому cookie Identity хранится на стороне сервера Web для каждой
-браузерной сессии.
+Каждый сервис владеет своей базой данных и общается с остальными только через RabbitMQ; HTTP
+используется на границе (клиент → Gateway → сервис). `Web` не ссылается на внутренние проекты и
+работает через HTTP: `ApiClient` (`PrintFlow.Web/Services`) — scoped-сервис на каждую Blazor-цепочку со
+своим `CookieContainer`, поэтому cookie сессии (JWT, выданный Identity) хранится на стороне сервера
+Web для каждой браузерной сессии.
+
+> Разделы «Этап N» и «Карта паттернов» ниже — история разработки монолита: пути вида
+> `PrintFlow.Domain/...`, `PrintFlow.Application/...`, `PrintFlow.Infrastructure/...` и `PrintFlow.Api/...`
+> теперь находятся в проектах сервисов (таблица соответствия — в
+> [ARCHITECTURE.md, раздел 12](ARCHITECTURE.md#12-что-изменилось-относительно-монолита), расположение
+> паттернов — в [разделе 10](ARCHITECTURE.md#10-паттерны-проектирования)).
 
 ## Запуск через Docker Compose
 
-```powershell
+Нужны Docker и Docker Compose (Windows, Linux или macOS). Секретов в репозитории нет: они берутся из
+файла `.env`.
+
+```bash
+cp .env.example .env        # затем замените значения change-me (в PowerShell: Copy-Item .env.example .env)
 docker compose up --build
 ```
 
-- PostgreSQL: `localhost:5432` (db/user/password: `printflow`).
-- API: `http://localhost:8080` (миграции и сидинг роли/оператора выполняются автоматически при старте).
 - Web: `http://localhost:8081`.
+- API (Gateway): `http://localhost:8080`.
+- Ящик с отправленными письмами (Mailpit): `http://localhost:8025`.
+- RabbitMQ: AMQP `localhost:5672`, панель управления `http://localhost:15672` (логин/пароль из `.env`).
+- PostgreSQL: `localhost:5432` (логин/пароль из `.env`; по базе на сервис: `printflow_identity`,
+  `printflow_catalog`, `printflow_orders`, `printflow_documents`, `printflow_notifications`).
+- Миграции и сидинг роли/оператора выполняются автоматически при старте сервисов.
+- Если порты заняты, их можно переопределить в `.env` (`WEB_PORT`, `GATEWAY_PORT`, `RABBITMQ_AMQP_PORT`,
+  `RABBITMQ_MANAGEMENT_PORT`, `POSTGRES_PORT`, `MAILPIT_UI_PORT`).
 
-Начальный оператор (создаётся сидингом, см. FR-01): `operator@printflow.local` / `Operator#12345`
-(переопределяется переменными `Seed__Operator__Email` / `Seed__Operator__Password`).
+**Вход в систему.** Оператор создаётся сидингом из `OPERATOR_EMAIL` / `OPERATOR_PASSWORD` (`.env`; в
+`.env.example` — `operator@printflow.local` / `ChangeMe-Operator1`). Клиенты регистрируются сами на
+`http://localhost:8081/register` (роль `Customer`; пароль: 8+ символов, заглавная, строчная, цифра).
+После отправки заказа письмо с уведомлением появится в Mailpit; для настоящей почты задайте `SMTP_*` в `.env`.
+
+Базы данных отдельные для каждого сервиса и создаются пустыми; данные прежней монолитной базы
+`printflow` не переносятся (при старой установке выполните `docker compose down -v`, чтобы начать с чистого тома).
 
 ## Локальный запуск без Docker
 
-1. Поднять PostgreSQL локально (см. `docker-compose.yml` для параметров) или `docker compose up postgres`.
-2. `dotnet ef database update --project src/PrintFlow.Infrastructure --startup-project src/PrintFlow.Api`
-   (либо просто запустить API — миграции применяются автоматически при старте).
-3. `dotnet run --project src/PrintFlow.Api` (порт см. `src/PrintFlow.Api/Properties/launchSettings.json`).
-4. `dotnet run --project src/PrintFlow.Web`.
+1. Поднять инфраструктуру: `docker compose up postgres rabbitmq mailpit`.
+2. Задать переменные окружения (значения — из `.env`): `Jwt__SigningKey`, `RabbitMq__Username`,
+   `RabbitMq__Password`, `ConnectionStrings__Default` (своя база у каждого сервиса, например
+   `Host=localhost;Database=printflow_orders;Username=...;Password=...`), для Identity —
+   `Seed__Operator__Email` / `Seed__Operator__Password`.
+3. Запустить сервисы (каждый сам применяет свои миграции при старте):
+   `dotnet run --project src/PrintFlow.Identity` (5100), `PrintFlow.Catalog` (5101),
+   `PrintFlow.Orders` (5102), `PrintFlow.Documents` (5103), `PrintFlow.Notifications` (5104),
+   затем `PrintFlow.Gateway` (5084) и `PrintFlow.Web`.
+4. Новые миграции: `dotnet ef migrations add <Имя> --project src/PrintFlow.<Сервис> --output-dir Infrastructure/Migrations`
+   (с теми же переменными окружения).
 
 ## Тесты
 
-```powershell
-dotnet test tests/PrintFlow.Domain.Tests/PrintFlow.Domain.Tests.csproj        # 90 unit-тестов
-dotnet test tests/PrintFlow.Application.Tests/PrintFlow.Application.Tests.csproj # 12 тестов (Composite/Visitor/Memento)
-dotnet test tests/PrintFlow.IntegrationTests/PrintFlow.IntegrationTests.csproj # 14 сквозных тестов, нужен Docker
+Одна команда для всего решения (интеграционным тестам нужен Docker):
+
+```bash
+dotnet test PrintFlow.slnx
 ```
 
-Интеграционные тесты сами поднимают контейнер `postgres:16-alpine` (Testcontainers), применяют
-миграции и сидинг и работают с API через `WebApplicationFactory<Program>`; каждая проверка
-использует собственную cookie-сессию. Они покрывают обязательные проверки раздела 11
+или по проектам:
+
+```bash
+dotnet test tests/PrintFlow.Catalog.Tests/PrintFlow.Catalog.Tests.csproj        # 41 unit-тест (конфигурация, цепочка проверок, цены, скидки)
+dotnet test tests/PrintFlow.Orders.Tests/PrintFlow.Orders.Tests.csproj          # 49 unit-тестов (домен заказа)
+dotnet test tests/PrintFlow.Documents.Tests/PrintFlow.Documents.Tests.csproj    # 6 тестов (Composite/Visitor)
+dotnet test tests/PrintFlow.Notifications.Tests/PrintFlow.Notifications.Tests.csproj # 6 тестов (уведомления, e-mail)
+dotnet test tests/PrintFlow.Web.Tests/PrintFlow.Web.Tests.csproj                # 6 тестов (Memento)
+dotnet test tests/PrintFlow.ArchitectureTests/PrintFlow.ArchitectureTests.csproj # 31 архитектурное правило
+dotnet test tests/PrintFlow.IntegrationTests/PrintFlow.IntegrationTests.csproj  # 15 сквозных тестов, нужен Docker
+```
+
+Непрерывная интеграция — `.github/workflows/ci.yml` (сборка, все тесты, сборка образов Compose).
+
+Интеграционные тесты сами поднимают контейнеры `postgres:16-alpine`, `rabbitmq` и SMTP-сервер Mailpit (Testcontainers),
+запускают пять сервисов (каждый со своей базой, обмен через настоящий брокер) и Gateway в одном
+процессе и работают с системой как клиент через Gateway; каждая проверка использует собственную
+cookie-сессию. Они покрывают обязательные проверки раздела 11
 спецификации: сквозной сценарий (конфигурация → котировка → отправка → возврат → новый макет →
 принятие → производство → готовность → завершение → документ), идемпотентность `submit`,
 устаревшую котировку, заказ без позиций/макетов, конкурентные изменения одной версии, запрет
 чужих заказов/файлов и операторских эндпоинтов, повтор заказа, запрещённые переходы, неизменность
-согласованной цены и документа после изменения каталога.
+согласованной цены и документа после изменения каталога, а также доставку письма по SMTP.
 
 ## Карта паттернов GoF → классы → сценарий → тест
 
@@ -286,12 +407,12 @@ Factory Method/Prototype/Adapter (№ 2/3/5). Этап 8 добавляет Chai
 
 ### Демонстрационный сценарий (UI)
 
-1. `docker compose up --build`, открыть `http://localhost:8081`, зарегистрироваться (роль Customer).
+1. `cp .env.example .env`, `docker compose up --build`, открыть `http://localhost:8081`, зарегистрироваться (роль Customer).
 2. Каталог → «Business Card», выбрать вариант, тираж 100, «Calculate price» (детализация без
    сохранения заказа) → «Add to draft order».
 3. Черновик: загрузить PDF-макет (до 10 МиБ), при желании включить срочность/доставку/промокод
    `PRINT10` → «Save options» → «Get quote» → «Accept quote and submit order».
-4. В другом браузере/окне войти оператором (`operator@printflow.local` / `Operator#12345`):
+4. В другом браузере/окне войти оператором (логин и пароль — `OPERATOR_EMAIL` / `OPERATOR_PASSWORD` из `.env`):
    очередь → «Review» → скачать макет → «Request changes» с комментарием.
 5. Клиент: карточка заказа показывает комментарий оператора; загрузить новый макет → «Resubmit».
 6. Оператор: «Accept» → «Start production» → «Mark ready» → «Complete».

@@ -1,14 +1,22 @@
 <Solution>
   <Folder Name="/src/">
-    <Project Path="src/PrintFlow.Api/PrintFlow.Api.csproj" />
-    <Project Path="src/PrintFlow.Application/PrintFlow.Application.csproj" />
-    <Project Path="src/PrintFlow.Domain/PrintFlow.Domain.csproj" />
-    <Project Path="src/PrintFlow.Infrastructure/PrintFlow.Infrastructure.csproj" />
+    <Project Path="src/PrintFlow.BuildingBlocks/PrintFlow.BuildingBlocks.csproj" />
+    <Project Path="src/PrintFlow.Catalog/PrintFlow.Catalog.csproj" />
+    <Project Path="src/PrintFlow.Contracts/PrintFlow.Contracts.csproj" />
+    <Project Path="src/PrintFlow.Documents/PrintFlow.Documents.csproj" />
+    <Project Path="src/PrintFlow.Gateway/PrintFlow.Gateway.csproj" />
+    <Project Path="src/PrintFlow.Identity/PrintFlow.Identity.csproj" />
+    <Project Path="src/PrintFlow.Notifications/PrintFlow.Notifications.csproj" />
+    <Project Path="src/PrintFlow.Orders/PrintFlow.Orders.csproj" />
     <Project Path="src/PrintFlow.Web/PrintFlow.Web.csproj" />
   </Folder>
   <Folder Name="/tests/">
-    <Project Path="tests/PrintFlow.Application.Tests/PrintFlow.Application.Tests.csproj" />
-    <Project Path="tests/PrintFlow.Domain.Tests/PrintFlow.Domain.Tests.csproj" />
+    <Project Path="tests/PrintFlow.ArchitectureTests/PrintFlow.ArchitectureTests.csproj" />
+    <Project Path="tests/PrintFlow.Catalog.Tests/PrintFlow.Catalog.Tests.csproj" />
+    <Project Path="tests/PrintFlow.Documents.Tests/PrintFlow.Documents.Tests.csproj" />
     <Project Path="tests/PrintFlow.IntegrationTests/PrintFlow.IntegrationTests.csproj" />
+    <Project Path="tests/PrintFlow.Notifications.Tests/PrintFlow.Notifications.Tests.csproj" />
+    <Project Path="tests/PrintFlow.Orders.Tests/PrintFlow.Orders.Tests.csproj" />
+    <Project Path="tests/PrintFlow.Web.Tests/PrintFlow.Web.Tests.csproj" />
   </Folder>
 </Solution>
