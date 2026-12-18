@@ -1,43 +1,167 @@
+x-service-defaults: &service-defaults
+  restart: on-failure
+
+# Settings every service that uses the message broker or validates the session needs.
+# Values come from .env (copy .env.example to .env); nothing secret is stored in this file.
+x-common-env: &common-env
+  ASPNETCORE_ENVIRONMENT: Production
+  ASPNETCORE_URLS: http://+:8080
+  Jwt__SigningKey: ${JWT_SIGNING_KEY:?copy .env.example to .env}
+  RabbitMq__Host: rabbitmq
+  RabbitMq__Username: ${RABBITMQ_USER:?copy .env.example to .env}
+  RabbitMq__Password: ${RABBITMQ_PASSWORD:?copy .env.example to .env}
+
 services:
   postgres:
     image: postgres:16-alpine
     container_name: printflow-postgres
     environment:
       POSTGRES_DB: printflow
-      POSTGRES_USER: printflow
-      POSTGRES_PASSWORD: printflow
+      POSTGRES_USER: ${POSTGRES_USER:?copy .env.example to .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?copy .env.example to .env}
     ports:
-      - "5432:5432"
+      - "${POSTGRES_PORT:-5432}:5432"
     volumes:
       - printflow-postgres-data:/var/lib/postgresql/data
+      - ./docker/postgres/init-databases.sql:/docker-entrypoint-initdb.d/init-databases.sql:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U printflow -d printflow"]
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d printflow"]
       interval: 5s
       timeout: 5s
       retries: 10
 
-  api:
+  rabbitmq:
+    image: rabbitmq:3.13-management-alpine
+    container_name: printflow-rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:?copy .env.example to .env}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?copy .env.example to .env}
+    ports:
+      - "${RABBITMQ_AMQP_PORT:-5672}:5672"
+      - "${RABBITMQ_MANAGEMENT_PORT:-15672}:15672"
+    volumes:
+      - printflow-rabbitmq-data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 10s
+      retries: 10
+
+  # Local SMTP server with a web inbox. Point Smtp__* (see .env) at a real provider to send real e-mail.
+  mailpit:
+    image: axllent/mailpit:latest
+    container_name: printflow-mailpit
+    ports:
+      - "${MAILPIT_UI_PORT:-8025}:8025"
+
+  identity:
+    <<: *service-defaults
     build:
       context: .
-      dockerfile: src/PrintFlow.Api/Dockerfile
-    container_name: printflow-api
+      dockerfile: src/PrintFlow.Identity/Dockerfile
+    container_name: printflow-identity
     depends_on:
       postgres:
         condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
     environment:
-      ASPNETCORE_ENVIRONMENT: Development
-      ASPNETCORE_URLS: http://+:8080
-      ConnectionStrings__Default: Host=postgres;Port=5432;Database=printflow;Username=printflow;Password=printflow
-      Cors__WebOrigin: http://localhost:8081
-      Seed__Operator__Email: operator@printflow.local
-      Seed__Operator__Password: Operator#12345
+      <<: *common-env
+      ConnectionStrings__Default: Host=postgres;Port=5432;Database=printflow_identity;Username=${POSTGRES_USER};Password=${POSTGRES_PASSWORD}
+      Seed__Operator__Email: ${OPERATOR_EMAIL:?copy .env.example to .env}
+      Seed__Operator__Password: ${OPERATOR_PASSWORD:?copy .env.example to .env}
+
+  catalog:
+    <<: *service-defaults
+    build:
+      context: .
+      dockerfile: src/PrintFlow.Catalog/Dockerfile
+    container_name: printflow-catalog
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    environment:
+      <<: *common-env
+      ConnectionStrings__Default: Host=postgres;Port=5432;Database=printflow_catalog;Username=${POSTGRES_USER};Password=${POSTGRES_PASSWORD}
+
+  orders:
+    <<: *service-defaults
+    build:
+      context: .
+      dockerfile: src/PrintFlow.Orders/Dockerfile
+    container_name: printflow-orders
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    environment:
+      <<: *common-env
+      ConnectionStrings__Default: Host=postgres;Port=5432;Database=printflow_orders;Username=${POSTGRES_USER};Password=${POSTGRES_PASSWORD}
       ArtworkStorage__RootPath: /data/artworks
-      DocumentStorage__RootPath: /data/documents
-    ports:
-      - "8080:8080"
     volumes:
       - printflow-artworks:/data/artworks
+
+  documents:
+    <<: *service-defaults
+    build:
+      context: .
+      dockerfile: src/PrintFlow.Documents/Dockerfile
+    container_name: printflow-documents
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    environment:
+      <<: *common-env
+      ConnectionStrings__Default: Host=postgres;Port=5432;Database=printflow_documents;Username=${POSTGRES_USER};Password=${POSTGRES_PASSWORD}
+      DocumentStorage__RootPath: /data/documents
+    volumes:
       - printflow-documents:/data/documents
+
+  notifications:
+    <<: *service-defaults
+    build:
+      context: .
+      dockerfile: src/PrintFlow.Notifications/Dockerfile
+    container_name: printflow-notifications
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      mailpit:
+        condition: service_started
+    environment:
+      <<: *common-env
+      ConnectionStrings__Default: Host=postgres;Port=5432;Database=printflow_notifications;Username=${POSTGRES_USER};Password=${POSTGRES_PASSWORD}
+      Smtp__Host: ${SMTP_HOST:-mailpit}
+      Smtp__Port: ${SMTP_PORT:-1025}
+      Smtp__From: ${SMTP_FROM:-PrintFlow <noreply@printflow.local>}
+      Smtp__UseStartTls: ${SMTP_START_TLS:-false}
+      Smtp__Username: ${SMTP_USERNAME:-}
+      Smtp__Password: ${SMTP_PASSWORD:-}
+
+  gateway:
+    <<: *service-defaults
+    build:
+      context: .
+      dockerfile: src/PrintFlow.Gateway/Dockerfile
+    container_name: printflow-gateway
+    depends_on:
+      - identity
+      - catalog
+      - orders
+      - documents
+      - notifications
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      ASPNETCORE_URLS: http://+:8080
+    ports:
+      - "${GATEWAY_PORT:-8080}:8080"
 
   web:
     build:
@@ -45,17 +169,17 @@ services:
       dockerfile: src/PrintFlow.Web/Dockerfile
     container_name: printflow-web
     depends_on:
-      - api
+      - gateway
     environment:
       # Production: the published image has no build-time static web assets manifest (Development needs one).
       ASPNETCORE_ENVIRONMENT: Production
       ASPNETCORE_URLS: http://+:8081
-      Api__BaseUrl: http://api:8080
+      Api__BaseUrl: http://gateway:8080
     ports:
-      - "8081:8081"
+      - "${WEB_PORT:-8081}:8081"
 
 volumes:
   printflow-postgres-data:
+  printflow-rabbitmq-data:
   printflow-artworks:
   printflow-documents:
-
