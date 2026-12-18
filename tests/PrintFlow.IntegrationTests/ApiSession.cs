@@ -2,9 +2,10 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
-using PrintFlow.Api.Controllers;
-using PrintFlow.Application.Catalog;
-using PrintFlow.Application.Orders;
+using PrintFlow.Catalog.Application;
+using PrintFlow.Identity.Controllers;
+using PrintFlow.Orders.Application;
+using PrintFlow.Orders.Controllers;
 
 namespace PrintFlow.IntegrationTests;
 
@@ -18,6 +19,8 @@ public sealed class ApiSession(HttpClient http)
         System.Text.Encoding.ASCII.GetBytes($"%PDF-1.4\n% {marker}\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n");
 
     public Guid UserId { get; private set; }
+
+    public string Email { get; private set; } = "";
 
     public async Task<HttpResponseMessage> SendAsync(
         HttpMethod method, string url, object? body = null, string? idempotencyKey = null, long? orderVersion = null)
@@ -67,6 +70,7 @@ public sealed class ApiSession(HttpClient http)
         var email = $"customer-{Guid.NewGuid():N}@example.com";
         var me = await OkAsync<MeResponse>(HttpMethod.Post, "api/v1/auth/register", new RegisterRequest(email, "Passw0rd!", "Test Customer"));
         UserId = me.Id;
+        Email = email;
     }
 
     public async Task LoginOperatorAsync()

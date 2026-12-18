@@ -1,10 +1,11 @@
 using System.Net;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
-using PrintFlow.Api.Controllers;
-using PrintFlow.Application.Notifications;
-using PrintFlow.Application.Orders;
-using PrintFlow.Infrastructure.Persistence;
+using PrintFlow.Catalog.Controllers;
+using PrintFlow.Catalog.Infrastructure;
+using PrintFlow.Notifications.Application;
+using PrintFlow.Orders.Application;
+using PrintFlow.Orders.Controllers;
 
 namespace PrintFlow.IntegrationTests;
 
@@ -70,8 +71,9 @@ public sealed class OrderLifecycleTests(ApiFixture fixture)
             history.Select(h => h.ToStatus).ToArray());
         Assert.Contains(history, h => h.Comment == "Please send a bleed-safe file.");
 
-        var notifications = await customer.OkAsync<List<NotificationDto>>(HttpMethod.Get, "api/v1/notifications");
-        Assert.NotEmpty(notifications);
+        // Notifications are created asynchronously from the Orders service's events (RabbitMQ).
+        var notifications = await WaitForNotificationsAsync(customer, expectedCount: 7);
+        Assert.Contains(notifications, n => n.Message.Contains("requires changes: Please send a bleed-safe file."));
 
         using var html = await customer.SendAsync(HttpMethod.Get, $"api/v1/orders/{completed.Id}/documents/html");
         Assert.Contains(completed.Number!, await html.Content.ReadAsStringAsync());
@@ -91,6 +93,29 @@ public sealed class OrderLifecycleTests(ApiFixture fixture)
         Assert.True(artwork.IsSuccessStatusCode);
         using var opDocument = await op.SendAsync(HttpMethod.Get, $"api/v1/operator/orders/{completed.Id}/documents/pdf");
         Assert.True(opDocument.IsSuccessStatusCode);
+    }
+
+    [Fact]
+    public async Task Submit_SendsEmailToCustomer_ThroughSmtp()
+    {
+        var customer = fixture.NewSession();
+        await customer.RegisterCustomerAsync();
+        var draft = await customer.CreateReadyDraftAsync();
+        var submitted = await customer.SubmitAsync(draft, await customer.QuoteAsync(draft), ApiSession.Key());
+
+        // Flow: Orders outbox -> OrderStatusChanged -> Notifications -> SMTP server.
+        var deadline = DateTime.UtcNow.AddSeconds(30);
+        IReadOnlyList<ReceivedMail> mails;
+        do
+        {
+            await Task.Delay(300);
+            mails = await fixture.MailsToAsync(customer.Email);
+        }
+        while (mails.Count == 0 && DateTime.UtcNow < deadline);
+
+        var mail = Assert.Single(mails);
+        Assert.Contains(submitted.Number!, mail.Subject);
+        Assert.Contains("was submitted", mail.Snippet);
     }
 
     [Fact]
@@ -319,9 +344,25 @@ public sealed class OrderLifecycleTests(ApiFixture fixture)
 
     private async Task ScaleVariantPricesAsync(decimal factor)
     {
-        using var scope = fixture.Services.CreateScope();
-        var db = scope.ServiceProvider.GetRequiredService<PrintFlowDbContext>();
+        using var scope = fixture.CatalogServices.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<CatalogDbContext>();
         await db.ProductVariants.ExecuteUpdateAsync(s => s.SetProperty(v => v.UnitPrice, v => v.UnitPrice * factor));
+    }
+
+    private static async Task<List<NotificationDto>> WaitForNotificationsAsync(ApiSession customer, int expectedCount)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(30);
+        while (true)
+        {
+            var notifications = await customer.OkAsync<List<NotificationDto>>(HttpMethod.Get, "api/v1/notifications");
+            if (notifications.Count >= expectedCount || DateTime.UtcNow > deadline)
+            {
+                Assert.Equal(expectedCount, notifications.Count);
+                return notifications;
+            }
+
+            await Task.Delay(200);
+        }
     }
 
     [Fact]
