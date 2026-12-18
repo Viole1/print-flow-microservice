@@ -1,0 +1,37 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Restore
+        run: dotnet restore PrintFlow.slnx
+
+      - name: Build
+        run: dotnet build PrintFlow.slnx --no-restore -c Release
+
+      # Unit, architecture and integration tests (the integration tests start PostgreSQL, RabbitMQ
+      # and an SMTP server with Testcontainers; the runner provides Docker).
+      - name: Test
+        run: dotnet test PrintFlow.slnx --no-build -c Release
+
+  docker-compose:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate compose file and build all images
+        run: |
+          cp .env.example .env
+          docker compose config -q
+          docker compose build
