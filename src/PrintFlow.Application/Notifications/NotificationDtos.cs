@@ -1,9 +1,0 @@
-namespace PrintFlow.Application.Notifications;
-
-public sealed record NotificationDto(
-    Guid Id,
-    Guid OrderId,
-    string Type,
-    string Message,
-    DateTimeOffset CreatedAt,
-    DateTimeOffset? ReadAt);
