@@ -19,8 +19,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\..\src\PrintFlow.Application\PrintFlow.Application.csproj" />
-    <ProjectReference Include="..\..\src\PrintFlow.Web\PrintFlow.Web.csproj" />
+    <ProjectReference Include="..\..\src\PrintFlow.Documents\PrintFlow.Documents.csproj" />
   </ItemGroup>
 
 </Project>

@@ -1,6 +1,6 @@
 using PrintFlow.Services;
 
-namespace PrintFlow.Application.Tests.Editor;
+namespace PrintFlow.Web.Tests.Editor;
 
 public sealed class ConfigurationMementoTests
 {

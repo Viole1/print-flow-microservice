@@ -1,8 +1,8 @@
-using PrintFlow.Domain.Common;
-using PrintFlow.Domain.Orders;
+using PrintFlow.BuildingBlocks.Errors;
+using PrintFlow.Orders.Domain;
 using Xunit;
 
-namespace PrintFlow.Domain.Tests.Orders;
+namespace PrintFlow.Orders.Tests;
 
 public sealed class OrderTests
 {

@@ -1,9 +1,9 @@
-using PrintFlow.Domain.Catalog;
-using PrintFlow.Domain.Configuration;
-using PrintFlow.Domain.Pricing;
+using PrintFlow.Catalog.Domain;
+using PrintFlow.Catalog.Domain.Configuration;
+using PrintFlow.Catalog.Domain.Pricing;
 using Xunit;
 
-namespace PrintFlow.Domain.Tests.Pricing;
+namespace PrintFlow.Catalog.Tests.Pricing;
 
 public sealed class ItemPriceCalculatorTests
 {

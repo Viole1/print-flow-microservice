@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
@@ -19,7 +19,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\..\src\PrintFlow.Domain\PrintFlow.Domain.csproj" />
+    <ProjectReference Include="..\..\src\PrintFlow.Notifications\PrintFlow.Notifications.csproj" />
   </ItemGroup>
 
 </Project>

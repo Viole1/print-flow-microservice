@@ -1,6 +1,6 @@
-using PrintFlow.Application.Documents;
+using PrintFlow.Documents.Application;
 
-namespace PrintFlow.Application.Tests.Documents;
+namespace PrintFlow.Documents.Tests;
 
 public sealed class DocumentTreeTests
 {

@@ -1,9 +1,9 @@
-using PrintFlow.Domain.Catalog;
-using PrintFlow.Domain.Common;
-using PrintFlow.Domain.Configuration;
+using PrintFlow.BuildingBlocks.Errors;
+using PrintFlow.Catalog.Domain;
+using PrintFlow.Catalog.Domain.Configuration;
 using Xunit;
 
-namespace PrintFlow.Domain.Tests.Configuration;
+namespace PrintFlow.Catalog.Tests.Configuration;
 
 public sealed class PrintItemConfigurationBuilderTests
 {
